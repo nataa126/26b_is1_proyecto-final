@@ -16,6 +16,9 @@
 - [Diagrama de actividades](#diagrama-de-actividades)
 - [Diagrama de estados](#diagrama-de-estados)
 - [Diagrama de clases](#diagrama-de-clases)
+- [Datos, metadatos y reglas](#datos-metadatos-y-reglas)
+- [Relación con otros módulos](#relación-con-otros-módulos)
+- [Coherencia del diseño](#coherencia-del-diseño)
 - [Glosario y Abreviaturas](#glosario-y-abreviaturas)
 - [Requerimientos No funcionales](#requerimientos-no-funcionales)
 
@@ -104,10 +107,7 @@ Verificar la identidad de los usuarios mediante credenciales institucionales o b
 
 ### Reglas de negocio y precondiciones
 
-- UC-01 y UC-05 no requieren sesión previa; el servidor determina el rol activo entre los roles autorizados por Usuarios. Un intento de contraseña fallido computa para el bloqueo; cancelar o fallar la biometría no incrementa ese contador, pero deja registro. Un ingreso válido reinicia el contador solo si la cuenta no estaba bloqueada.
-- UC-02 y UC-03 requieren una sesión activa de la propia cuenta. Toda validación se realiza en servidor. El cierre invalida el token en el servidor; la expiración se comprueba ante cada acceso protegido, invalida el token y genera auditoría.
-- UC-04 no requiere sesión previa. El mensaje y código de respuesta al solicitar recuperación son iguales con independencia de si existe la cuenta; el envío se procesa sin revelar el resultado. El token está asociado a la cuenta, no se puede reutilizar y no desbloquea el acceso.
-- UC-05 no persiste datos biométricos brutos. Se verifica una prueba criptográfica frente al desafío, clave pública y contador cuando corresponde. La credencial debe haber sido registrada previamente mediante un proceso autorizado externo a este flujo.
+Las reglas aplicables a los casos de uso se detallan en la [tabla de reglas de negocio](#reglas-de-negocio), junto con los criterios de validación y los permisos de captura.
 
 ## Actores
 
@@ -269,19 +269,175 @@ El actor general **Usuario** agrupa las operaciones comunes a todos los perfiles
 
 ![Diagrama de Clases - Inicio de Sesión](../docs/architecture/diagrams/nivel-1-modulos/n1-m1-inicio-sesion-dcl.png)
 
-### Diccionario de entidades propias
+### Relaciones y cardinalidades
 
-| Entidad | Identificador y referencias | Campos relevantes / restricciones |
+Las asociaciones se interpretan según el diagrama de clases. Las multiplicidades reflejan el modelo de diseño; no implican que todos los usuarios deban tener una sesión o una credencial biométrica registrada.
+
+| Relación | Cardinalidad indicada | Significado |
 | :--- | :--- | :--- |
-| `Credencial` | `idUsuario` PK/FK a Usuarios | Hash vigente de contraseña y fecha de actualización. Una credencial vigente por cuenta. |
-| `CredencialBiometrica` | `idCredencialBiometrica` PK; `idUsuario` FK | Clave pública, contador (cuando el autenticador lo soporta), identificador de dispositivo y fecha de registro. Sin huellas ni imágenes faciales. |
-| `IntentoFallido` | `idUsuario` PK/FK | Contador, indicador de bloqueo, último intento; bloqueo al tercer fallo consecutivo de contraseña. |
-| `Sesion` | `idSesion` PK; `idUsuario` FK | Rol activo autorizado, estado Activa/Cerrada/Expirada, fecha de inicio, último acceso y hash del token. Límite de inactividad de 15 minutos. |
-| `TokenRecuperacion` | `idToken` PK; `idUsuario` FK | Hash del código, vigencia y marca de usado. Consumo atómico, no reutilizable. |
-| `BitacoraAcceso` | `idRegistro` PK; `idUsuario` FK opcional cuando no se identifica la cuenta | Fecha y hora, IP, tipo de evento, éxito/fracaso. Solo inserción; no registra secretos. |
+| `Usuario` — `Credencial` | 1 a 0..1 | Un usuario puede tener una credencial vigente de contraseña. |
+| `Usuario` — `CredencialBiometrica` | 1 a 0..N | Un usuario puede registrar varias credenciales biométricas; su alta es externa al flujo. |
+| `Usuario` — `IntentoFallido` | 1 a 0..1 | Se mantiene como máximo un registro de contador y bloqueo por cuenta. |
+| `Usuario` — `Sesion` | 1 a 0..N | Una cuenta puede tener varios registros de sesión. |
+| `Usuario` — `TokenRecuperacion` | 1 a 0..N | Una cuenta puede tener varios registros de tokens a lo largo del tiempo; cada token se consume una sola vez. |
+| `Usuario` — `BitacoraAcceso` | 0..1 usuario por registro; 0..N registros por usuario | Un evento puede registrarse sin usuario identificado. |
+| `Usuario` — `UsuarioRol` y `Rol` — `UsuarioRol` | 1 a 0..N en cada asociación | Relación externa de asignación de roles, propiedad de M11. |
+| `Rol` — `RolPermiso` y `Permiso` — `RolPermiso` | 1 a 0..N en cada asociación | Relación externa de permisos por rol, propiedad de M11. |
+| `Sesion` → `EstadoSesion` | Enumeración; sin multiplicidad de asociación | Cada sesión utiliza los estados Activa, Cerrada o Expirada. |
+| `Usuario` → `EstadoUsuario` | Enumeración externa | Se consulta el estado administrativo; únicamente Habilitada permite autenticar. |
+| `ControladorAutenticacion` → entidades | Dependencias; sin cardinalidad indicada | Coordina consultas y operaciones de autenticación, sesión, recuperación y auditoría. |
+
+## Datos, metadatos y reglas
+
+Este apartado documenta exclusivamente los atributos y entidades presentes en el diagrama de clases de Inicio de Sesión, junto con las restricciones de los requerimientos y diagramas de comportamiento. No representa tablas SQL ni servicios ya implementados.
+
+### Datos propios y referencias
+
+| Entidad | Responsabilidad | Origen |
+| :--- | :--- | :--- |
+| `Credencial` | Hash vigente de contraseña y última actualización. | Módulo 1: Inicio de Sesión |
+| `CredencialBiometrica` | Clave pública, contador, dispositivo y fecha de registro. | Módulo 1: Inicio de Sesión |
+| `IntentoFallido` | Contador de contraseñas incorrectas y bloqueo de acceso. | Módulo 1: Inicio de Sesión |
+| `Sesion` | Registro temporal de acceso, rol activo y estado. | Módulo 1: Inicio de Sesión |
+| `TokenRecuperacion` | Código de recuperación representado por hash, vigencia y uso. | Módulo 1: Inicio de Sesión |
+| `BitacoraAcceso` | Eventos de autenticación, sesión y operaciones de credenciales. | Módulo 1: Inicio de Sesión |
+| `EstadoSesion` | Enumeración del estado de sesión. | Módulo 1: Inicio de Sesión |
+| `Usuario`, `EstadoUsuario` | Identidad y estado administrativo de la cuenta. | Módulo 11: Usuarios |
+| `Rol`, `UsuarioRol`, `Permiso`, `RolPermiso` | Asignaciones y permisos utilizados para autorizar operaciones. | Módulo 11: Usuarios |
+
+`ControladorAutenticacion` es una clase de comportamiento, no una entidad de almacenamiento adicional.
+
+### Diccionario de datos
+
+**Credencial**
+
+| Campo | Tipo indicado | Restricción documentada |
+| :--- | :--- | :--- |
+| `idUsuario` | INT | PK y FK a Usuario; como máximo una credencial vigente por cuenta. |
+| `contrasenaHash` | VARCHAR | Hash de contraseña; nunca texto plano ni cifrado reversible. |
+| `fechaActualizacion` | DATETIME | Fecha de última actualización de la credencial. |
+
+**CredencialBiometrica**
+
+| Campo | Tipo indicado | Restricción documentada |
+| :--- | :--- | :--- |
+| `idCredencialBiometrica` | INT | PK; identifica la credencial biométrica. |
+| `idUsuario` | INT | FK a la cuenta titular. |
+| `publicKey` | VARCHAR | Clave pública utilizada para verificar la prueba criptográfica. |
+| `counter` | INT | Contador de firma, cuando el autenticador lo soporta. |
+| `deviceId` | VARCHAR | Identificador del dispositivo vinculado. |
+| `fechaRegistro` | DATETIME | Fecha de registro autorizado previo. |
+
+**IntentoFallido**
+
+| Campo | Tipo indicado | Restricción documentada |
+| :--- | :--- | :--- |
+| `idUsuario` | INT | PK y FK a Usuario; un registro por cuenta como máximo. |
+| `contador` | INT | Contador de contraseñas incorrectas consecutivas; bloqueo al tercer fallo. |
+| `bloqueado` | BOOLEAN | Indica el bloqueo propio del módulo, independiente de Usuario.estado. |
+| `ultimoIntento` | DATETIME | Fecha y hora del último intento registrado. |
+
+**Sesion**
+
+| Campo | Tipo indicado | Restricción documentada |
+| :--- | :--- | :--- |
+| `idSesion` | INT | PK; identifica el registro de sesión. |
+| `idUsuario` | INT | FK a Usuario; cuenta autenticada. |
+| `rolActivo` | VARCHAR | Rol seleccionado entre los roles autorizados por M11. |
+| `estadoSesion` | EstadoSesion | Activa, Cerrada o Expirada. |
+| `tiempoInactividad` | INT | Expiración al cumplir 15 minutos de inactividad; la unidad de almacenamiento no se especifica. |
+| `tokenSesionHash` | VARCHAR | Hash del token; se invalida el acceso al cerrar o expirar. |
+| `fechaInicio` | DATETIME | Fecha y hora de creación de la sesión. |
+| `ultimoAcceso` | DATETIME | Fecha y hora del último acceso. |
+
+**TokenRecuperacion**
+
+| Campo | Tipo indicado | Restricción documentada |
+| :--- | :--- | :--- |
+| `idToken` | INT | PK; identifica el token. |
+| `idUsuario` | INT | FK a la cuenta titular. |
+| `codigoHash` | VARCHAR | Hash del código temporal enviado al correo institucional. |
+| `vigencia` | DATETIME | Fecha límite de validez; el diseño no fija una duración numérica. |
+| `usado` | BOOLEAN | Marca de consumo único; actualizar junto con la credencial en una transacción. |
+
+**BitacoraAcceso**
+
+| Campo | Tipo indicado | Restricción documentada |
+| :--- | :--- | :--- |
+| `idRegistro` | INT | PK; identifica el evento. |
+| `idUsuario` | INT | FK opcional (0..1); puede omitirse si no se identifica la cuenta. |
+| `fechaHora` | DATETIME | Fecha y hora exacta del evento. |
+| `direccionIP` | VARCHAR | Dirección IP de origen. |
+| `tipoEvento` | ENUM | Tipo de evento de autenticación, bloqueo, sesión o credenciales; véase RF-07. |
+| `exito` | BOOLEAN | Resultado de la operación. |
+
+### Metadatos y criterios de validación
+
+| Elemento | Definición en el diseño |
+| :--- | :--- |
+| Identificadores | INT en las entidades propias y referencias a Usuario. |
+| Estado de cuenta | M11 es propietario de `Usuario.estado`; Inicio de Sesión solo consulta y acepta Habilitada. |
+| Estado de sesión | `EstadoSesion`: Activa, Cerrada, Expirada; al vencer la inactividad se invalida el acceso. |
+| Estado del bloqueo | Se representa con `contador` y `bloqueado`; no es un estado administrativo del usuario. |
+| Vigencia y uso del token | Vigente, Usado y Expirado son estados de comportamiento derivados de `vigencia` y `usado`. |
+| Secretos y biometría | Se almacenan hashes y credenciales públicas, no contraseñas en texto plano, códigos de recuperación, huellas ni imágenes faciales. |
+| Trazabilidad | `BitacoraAcceso` es de solo inserción; registra eventos sin datos secretos. |
+
+### Reglas de negocio
+
+| ID | Regla basada en requerimientos y diagramas | Casos de uso |
+| :--- | :--- | :--- |
+| RN-01 | El ingreso sin sesión previa exige una cuenta Habilitada, sin bloqueo y una prueba de identidad válida. Las validaciones se realizan en servidor y se selecciona el rol activo entre los autorizados por M11. | UC-01, UC-05 |
+| RN-02 | Cada contraseña incorrecta consecutiva incrementa el contador; el tercer fallo bloquea el acceso. Una autenticación válida reinicia el contador solo si la cuenta no estaba bloqueada. | UC-01, UC-05 (comprobación y reinicio) |
+| RN-03 | El bloqueo permanece hasta la reactivación autorizada por el Administrador escolar desde M11. No modifica Usuario.estado ni se elimina al recuperar la contraseña. | UC-01, UC-04, UC-05 |
+| RN-04 | Una autenticación correcta crea una sesión Activa. Ante cada acceso protegido se comprueba su vigencia; al alcanzar 15 minutos de inactividad se expira, invalida el token y registra auditoría. | UC-01, UC-05 y validación de sesión |
+| RN-05 | El cierre y el cambio de contraseña requieren una sesión propia activa; el cierre invalida el token en servidor. | UC-02, UC-03 |
+| RN-06 | El cambio de contraseña verifica la contraseña actual antes de guardar el nuevo hash. | UC-03 |
+| RN-07 | La recuperación no requiere sesión previa; el mensaje y código de respuesta no revelan si existe la cuenta. El envío se procesa sin exponer su resultado. | UC-04 |
+| RN-08 | El token de recuperación debe corresponder a la cuenta Habilitada, estar vigente y no haberse usado; se valida la nueva contraseña y se confirma el hash y el consumo del token en una transacción. | UC-04 |
+| RN-09 | La biometría verifica una prueba criptográfica contra el desafío de un solo uso, la clave pública y el contador cuando aplica. Requiere una credencial previamente registrada mediante proceso autorizado; no almacena huellas ni rostros. | UC-05 |
+| RN-10 | Los fallos o cancelaciones de biometría no incrementan el contador de contraseñas, pero se auditan y se ofrece el ingreso por contraseña. | UC-05 |
+| RN-11 | Registrar los eventos de ingreso, bloqueo, cierre, expiración, cambio y recuperación sin guardar secretos en la bitácora. | UC-01 a UC-05 y expiración |
+
+### Captura y permisos
+
+Los cinco casos de uso pertenecen al actor general **Usuario** y son heredados por todos los perfiles descritos en [Actores](#actores), incluido el Profesor con función de aplicador a través de Profesor.
+
+| Operación | Datos de entrada o prueba | Condición de acceso | Resultado |
+| :--- | :--- | :--- | :--- |
+| UC-01: iniciar sesión con credenciales | Correo institucional y contraseña. | Sin sesión previa; cuenta Habilitada, sin bloqueo y credenciales válidas. | Sesión Activa y rol autorizado. |
+| UC-02: cerrar sesión | Sesión propia activa. | Sesión vigente; autorización correspondiente. | Token invalidado y sesión Cerrada. |
+| UC-03: cambiar contraseña | Contraseña actual y nueva. | Sesión propia activa; autorización y validación de contraseña actual. | Hash actualizado. |
+| UC-04: recuperar contraseña | Correo institucional, código y nueva contraseña. | Sin sesión previa; cuenta Habilitada y token válido para restablecer. | Hash actualizado y token consumido. |
+| UC-05: iniciar sesión con biometría | Prueba criptográfica del autenticador registrado. | Sin sesión previa; credencial válida, cuenta Habilitada y sin bloqueo. | Sesión Activa y rol autorizado. |
+
+El desbloqueo administrativo se solicita desde el Módulo 11: Usuarios por el Administrador escolar autorizado; no es un sexto caso de uso directo de Inicio de Sesión. Este módulo no otorga ni modifica los permisos R/W/X de otros módulos.
 
 > [!IMPORTANT]
 > **Contrato pendiente de homologación con Usuarios (M11):** la versión consultada de su diccionario incluye `Bloqueada` y `EnRecuperacion` en `Usuario.estado`. Este módulo propone mantener esos estados en `IntentoFallido` y `TokenRecuperacion` respectivamente, sin escribir el estado administrativo externo. Hasta acordarlo, únicamente se acepta `Habilitada` para iniciar sesión y no se modifica el diccionario de otro equipo.
+
+## Relación con otros módulos
+
+Las dependencias proceden de los diagramas de contexto y de los casos de uso. Representan intercambios de diseño, no APIs o servicios implementados.
+
+| Módulo o servicio relacionado | Información intercambiada | Responsabilidad de Inicio de Sesión | Casos vinculados |
+| :--- | :--- | :--- | :--- |
+| M11: Usuarios | Identidad, estado de cuenta, roles, permisos y solicitud autorizada de desbloqueo. | Consultar identidad y autorizaciones; controlar el contador propio sin administrar cuentas. | UC-01, UC-04, UC-05; validaciones de acceso |
+| M12: Menú | Identidad de la sesión y rol autorizado. | Proporcionar sesión válida y permitir acceso al menú correspondiente. | UC-01, UC-02, UC-05; validación de sesión |
+| M1: Alumnos y demás módulos académicos o administrativos | Identidad, estado de sesión y rol activo. | Validar sesión vigente e impedir acceso con sesión cerrada o expirada. | UC-01, UC-02, UC-05; validación de sesión |
+| Correo institucional (SMTP) | Código temporal y destino institucional. | Solicitar envío de recuperación sin revelar si existe el correo. | UC-04 |
+| Autenticador WebAuthn / SDK nativo | Prueba criptográfica del dispositivo y desafío. | Verificar la prueba; no capturar ni almacenar datos biométricos brutos. | UC-05 |
+
+## Coherencia del diseño
+
+- **Requerimientos y casos de uso:** cinco UC cubren ocho RF; bloqueo, expiración y auditoría son comportamientos transversales, no casos de uso adicionales.
+- **Actores:** Usuario concentra las operaciones comunes. Los perfiles especializados heredan los cinco casos, respetando sus precondiciones.
+- **Clases y estados:** `Sesion.estadoSesion` emplea la enumeración Activa, Cerrada y Expirada; `IntentoFallido` y `TokenRecuperacion` representan sus propios ciclos de vida.
+- **Integridad:** el contador y los tokens no modifican `Usuario.estado`. Una recuperación exitosa no desbloquea la cuenta automáticamente.
+- **Biometría:** el desafío y la prueba se verifican mediante la credencial pública sin guardar huellas o rostros; no se introduce una entidad de captura no modelada.
+- **Auditoría:** los diagramas de comportamiento contemplan los eventos recogidos por RF-07 y la bitácora de solo inserción.
+- **Integración:** M11 mantiene los usuarios y permisos; los módulos consumidores validan la sesión. El contrato de estados externos sigue pendiente de homologación.
+- **Alcance:** los archivos documentan el diseño UML y los criterios de aceptación, no una implementación ejecutada.
 
 ## Glosario y Abreviaturas
 
@@ -301,6 +457,8 @@ El actor general **Usuario** agrupa las operaciones comunes a todos los perfiles
 | CU / UC | Caso de Uso. |
 | ID | Identificador Único. |
 | IP | Protocolo de Internet. |
+| PK / FK | Llave Primaria / Llave Foránea. |
+| RN | Regla de Negocio. |
 | RF | Requerimiento Funcional. |
 | RNF | Requerimiento No Funcional. |
 | SMTP | Protocolo Simple de Transferencia de Correo. |

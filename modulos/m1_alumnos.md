@@ -16,6 +16,9 @@
 - [Diagrama de actividades](#diagrama-de-actividades)
 - [Diagrama de estados](#diagrama-de-estados)
 - [Diagrama de clases](#diagrama-de-clases)
+- [Datos, metadatos y reglas](#datos-metadatos-y-reglas)
+- [Relación con otros módulos](#relación-con-otros-módulos)
+- [Coherencia del diseño](#coherencia-del-diseño)
 - [Glosario y Abreviaturas](#glosario-y-abreviaturas)
 - [Requerimientos No funcionales](#requerimientos-no-funcionales)
 
@@ -95,12 +98,7 @@ Mantener centralizado y confiable el padrón estudiantil y los expedientes acad�
 
 ### Reglas de negocio y precondiciones
 
-- Todas las operaciones requieren sesión activa y autorización del rol correspondiente. La autorización se verifica en el servidor, no se confunde con la supervisión administrativa.
-- UC-01: campos obligatorios válidos, CURP y matrícula únicas, vinculación a un usuario sin otro expediente; el alta y su asiento de bitácora se confirman en una transacción.
-- UC-03: el expediente debe existir y el plan debe ser válido para la carrera y el semestre.
-- UC-04: motivo obligatorio y transición permitida. Para egreso se consultan créditos aprobados y requeridos, y el personal valida la propuesta. La actualización y el registro de bitácora se confirman juntos. En baja definitiva o egreso se conserva el expediente.
-- UC-05 a UC-08: el servidor obtiene el identificador de la sesión, resuelve su Alumno y no acepta identificadores de expedientes ajenos aportados por el cliente.
-- UC-08: el folio de la constancia emitida es único; los intentos rechazados no crean una constancia oficial.
+Las reglas aplicables a los casos de uso se detallan en la [tabla de reglas de negocio](#reglas-de-negocio), junto con los criterios de validación y los permisos de captura.
 
 ## Actores
 
@@ -286,15 +284,148 @@ Mantener centralizado y confiable el padrón estudiantil y los expedientes acad�
 
 ![Diagrama de Clases - Módulo Alumnos](../docs/architecture/diagrams/nivel-1-modulos/n1-m1-alumnos-dcl.png)
 
-### Diccionario de entidades propias
+### Relaciones y cardinalidades
 
-| Entidad | Identificador y referencias | Campos relevantes / restricciones |
+Las asociaciones se interpretan según el diagrama de clases del módulo. Las dependencias de consulta (flecha discontinua) no establecen cardinalidades de almacenamiento.
+
+| Relación | Cardinalidad indicada | Significado |
 | :--- | :--- | :--- |
-| `Alumno` | `id_alumno` PK; `idUsuario` FK única a Usuarios; `idPlan` referencia a PlanEstudios | `matricula`, `curp` únicos; nombre, apellidos, carrera, semestre; `estatus` de tipo EstatusAlumno; teléfono, correo alterno, domicilio. Promedio, créditos y avance son derivados del Kárdex. |
-| `BitacoraEstatus` | `id_movimiento` PK; `id_alumno` FK; `idUsuarioResponsable` referencia al personal que ejecuta el movimiento | Estatus anterior (nulo exclusivamente en alta), estatus nuevo, motivo y fecha. Registros históricos, sin eliminación física. |
-| `ConstanciaEstudios` | `id_constancia` PK; `id_alumno` FK | Folio único, fecha de emisión y clave del ciclo vigente. Solo se registra una constancia oficial emitida. |
+| `Usuario` — `Alumno` | 1 a 0..1 | Cada expediente corresponde a un usuario de M11; un usuario puede tener como máximo un expediente de alumno. |
+| `Alumno` — `BitacoraEstatus` | 1 a 0..N | Los movimientos de estatus pertenecen a un alumno; el historial conserva cada registro. |
+| `Alumno` — `ConstanciaEstudios` | 1 a 0..N | Un alumno puede obtener varias constancias, cada una con su folio. |
+| `Usuario` — `BitacoraEstatus` | 1 a 0..N | Cada movimiento tiene un usuario responsable; un responsable puede registrar varios movimientos autorizados. |
+| `PlanEstudios` — `Alumno` | 1 a 0..N | Cada alumno se vincula con un plan vigente; un plan puede corresponder a varios alumnos. |
+| `Alumno` → `EstatusAlumno` | Enumeración; sin multiplicidad de asociación | El expediente utiliza uno de los cuatro estados académicos definidos. |
+| `Alumno` → `Calificacion` | Dependencia de consulta | Se consultan calificaciones oficiales para integrar el Kárdex y comprobar el egreso. |
+| `ConstanciaEstudios` → `PeriodoEscolar`, `Inscripcion` | Dependencias de consulta | Se comprueba el periodo activo y la inscripción vigente antes de emitir el PDF. |
 
-Las entidades de Periodo, Asignaturas, Inscripciones, Calificaciones y Usuarios se consultan mediante sus módulos propietarios; los cambios se realizan exclusivamente sobre las entidades propias.
+## Datos, metadatos y reglas
+
+Los datos se documentan a partir del diagrama de clases y los requerimientos del Módulo 1: Alumnos. Es un modelo de diseño, no un esquema SQL implementado. Los nombres de campos y tipos se conservan tal como aparecen en el UML; no se agregan entidades ajenas al módulo.
+
+### Datos propios y referencias
+
+| Entidad | Responsabilidad | Origen |
+| :--- | :--- | :--- |
+| `Alumno` | Expediente institucional, contacto, situación escolar y datos derivados del Kárdex. | Módulo 1: Alumnos |
+| `BitacoraEstatus` | Historial de altas y cambios de estatus con motivo, fecha y responsable. | Módulo 1: Alumnos |
+| `ConstanciaEstudios` | Registro de constancias emitidas con folio y ciclo escolar. | Módulo 1: Alumnos |
+| `EstatusAlumno` | Enumeración del estatus académico. | Módulo 1: Alumnos |
+| `Usuario` | Identidad, correo y estado administrativo; responsable de movimientos. | Módulo 11: Usuarios |
+| `PlanEstudios` | Plan curricular y créditos requeridos. | Módulo 4: Asignaturas |
+| `Calificacion` | Calificaciones oficializadas. | Módulo 6: Calificaciones |
+| `PeriodoEscolar` | Periodo y estado de vigencia. | Módulo 10: Periodo |
+| `Inscripcion` | Inscripción y situación vigente del alumno. | Módulo 2: Inscripciones |
+
+### Diccionario de datos
+
+**Alumno**
+
+| Campo | Tipo indicado | Restricción documentada |
+| :--- | :--- | :--- |
+| `id_alumno` | INT | Clave primaria (PK); identifica el expediente. |
+| `idUsuario` | INT | Referencia a Usuario (FK), única (UK); vinculación gestionada por M11. |
+| `matricula` | VARCHAR | Única (UK); asignada en UC-01. |
+| `nombre` | VARCHAR | Dato institucional consultable. |
+| `apellidos` | VARCHAR | Dato institucional consultable. |
+| `curp` | VARCHAR | Única (UK); se valida en el alta. |
+| `carrera` | VARCHAR | Dato académico modificable por personal de control escolar. |
+| `idPlan` | INT | Referencia al plan de estudios; debe corresponder a la carrera. |
+| `semestre` | INT | Validado según el plan de estudios. |
+| `estatus` | EstatusAlumno | ACTIVO, BAJA_TEMPORAL, BAJA_DEFINITIVA o EGRESADO; inicial ACTIVO. |
+| `telefono` | VARCHAR | Dato de contacto editable por su titular; validar formato. |
+| `correo_alterno` | VARCHAR | Dato de contacto editable por su titular; validar formato. |
+| `domicilio` | VARCHAR | Dato de contacto editable por su titular. |
+| `promedio_general` | DECIMAL | Atributo derivado del Kárdex, indicado con `/` en UML. |
+| `creditos_acumulados` | INT | Atributo derivado de los créditos aprobados. |
+| `porcentaje_avance` | DECIMAL | Atributo derivado de los créditos acumulados y requeridos. |
+
+**BitacoraEstatus**
+
+| Campo | Tipo indicado | Restricción documentada |
+| :--- | :--- | :--- |
+| `id_movimiento` | INT | PK; identifica el movimiento. |
+| `id_alumno` | INT | FK al expediente correspondiente. |
+| `estatus_anterior` | EstatusAlumno | Opcional (0..1); nulo exclusivamente en el alta. |
+| `estatus_nuevo` | EstatusAlumno | Estado resultante del movimiento. |
+| `motivo` | VARCHAR | Motivo del registro o cambio de estatus; obligatorio en UC-04. |
+| `fecha_movimiento` | DATETIME | Fecha y hora del movimiento. |
+| `idUsuarioResponsable` | INT | Referencia al usuario autorizado que registra el movimiento. |
+
+**ConstanciaEstudios**
+
+| Campo | Tipo indicado | Restricción documentada |
+| :--- | :--- | :--- |
+| `id_constancia` | INT | PK; identifica la constancia emitida. |
+| `id_alumno` | INT | FK al alumno titular. |
+| `folio` | VARCHAR | Único (UK); asignado al generar la constancia oficial. |
+| `fecha_emision` | DATETIME | Fecha y hora de emisión. |
+| `ciclo_vigente` | VARCHAR | Clave del ciclo activo comprobado mediante M10. |
+
+### Metadatos y criterios de validación
+
+| Elemento | Definición en el diseño |
+| :--- | :--- |
+| Identificadores | Enteros (INT) en las entidades propias; matrícula y CURP son identificadores de negocio únicos. |
+| Referencias externas | `idUsuario` e `idUsuarioResponsable` identifican usuarios; `idPlan` identifica el plan. No se gestionan los catálogos propietarios. |
+| Estado académico | `EstatusAlumno` se distingue de `Usuario.estado`; Alumnos no habilita ni deshabilita cuentas. |
+| Historial | Los movimientos registran estatus previo, nuevo, motivo, fecha y responsable. |
+| Datos calculados | Promedio, créditos y avance se derivan al consolidar el Kárdex con información oficial. |
+| Emisión documental | Folio único, fecha y ciclo vigente; el estado del proceso de emisión se representa en su diagrama de estados, no como un campo adicional de la clase. |
+| Integridad y privacidad | Los cambios se validan en servidor; el alumno accede exclusivamente a su expediente. |
+
+### Reglas de negocio
+
+| ID | Regla basada en requerimientos y diagramas | Casos de uso |
+| :--- | :--- | :--- |
+| RN-01 | Toda operación exige sesión activa y autorización del rol correspondiente en servidor. | UC-01 a UC-08 |
+| RN-02 | El alta exige campos obligatorios válidos, CURP y matrícula únicas y vinculación a un usuario sin otro expediente. | UC-01 |
+| RN-03 | El alta en ACTIVO y su asiento en BitacoraEstatus se confirman en una transacción. | UC-01 |
+| RN-04 | Solo se modifica un expediente existente con carrera, plan y semestre compatibles. | UC-03 |
+| RN-05 | Las transiciones admitidas son ACTIVO → BAJA_TEMPORAL, BAJA_DEFINITIVA o EGRESADO; BAJA_TEMPORAL → ACTIVO o BAJA_DEFINITIVA. Se exige motivo; el egreso requiere el 100% de créditos y validación del personal. | UC-04 |
+| RN-06 | Todo cambio de estatus y su asiento de bitácora se confirman juntos. Las bajas y egresos conservan el expediente y su historial. | UC-04 |
+| RN-07 | En las operaciones de autogestión, el servidor resuelve el expediente mediante el identificador de la sesión; no acepta expedientes ajenos aportados por el cliente. | UC-05 a UC-08 |
+| RN-08 | El alumno modifica únicamente teléfono, correo alterno y domicilio, previa validación de formato. | UC-06 |
+| RN-09 | El Kárdex se integra con calificaciones oficializadas y créditos del plan; si no hay historial oficial se muestra un aviso. | UC-07 |
+| RN-10 | La constancia exige estatus ACTIVO, periodo activo e inscripción vigente; solo una emisión válida genera un folio único. Los intentos rechazados no generan constancia oficial. | UC-08 |
+
+### Captura y permisos
+
+| Operación / datos de entrada | Personal de control escolar | Alumno | Administrador escolar |
+| :--- | :--- | :--- | :--- |
+| UC-01: datos personales y académicos de alta | Registra | — | Supervisión externa en M11 |
+| UC-02: matrícula, nombre o carrera como filtros | Consulta expedientes | — | Supervisión externa en M11 |
+| UC-03: carrera, plan y semestre | Modifica previa validación | — | Supervisión externa en M11 |
+| UC-04: nuevo estatus y motivo | Valida y registra | — | Supervisión externa en M11 |
+| UC-05: expediente propio | — | Consulta | — |
+| UC-06: teléfono, correo alterno y domicilio propios | — | Modifica | — |
+| UC-07: Kárdex propio | — | Consulta | — |
+| UC-08: solicitud de constancia propia | — | Solicita y descarga | — |
+
+**—** indica que el caso de uso no concede operación directa al actor. La supervisión del Administrador escolar se realiza desde M11 y no es una autorización manual para cada operación. Véase también la [tabla de actores](#actores).
+
+## Relación con otros módulos
+
+Las dependencias representan intercambios de información del modelo, no APIs implementadas ni autorización para alterar datos de otros equipos.
+
+| Módulo relacionado | Información intercambiada | Responsabilidad de Alumnos | Casos vinculados |
+| :--- | :--- | :--- | :--- |
+| M1: Inicio de Sesión | Identidad y sesión vigente. | Verificar sesión y acceso antes de operar. | UC-01 a UC-08 |
+| M11: Usuarios | Identidad, estado administrativo, roles y permisos; vinculación del `idUsuario`. | Solicitar vinculación y consumir identidad y autorización, sin crear cuentas. | UC-01 a UC-08 |
+| M4: Asignaturas | Plan vigente y créditos requeridos. | Validar datos académicos, comprobar avance y egreso. | UC-03, UC-04, UC-07 |
+| M6: Calificaciones | Calificaciones oficializadas y créditos aprobados. | Consultar el historial e integrar el Kárdex; comprobar egreso. | UC-04, UC-07 |
+| M10: Periodo | Periodo escolar activo y clave de ciclo. | Validar la vigencia al emitir constancia. | UC-08 |
+| M2: Inscripciones | Estado de la inscripción vigente. | Validar si procede emitir constancia. | UC-08 |
+
+## Coherencia del diseño
+
+- **Requerimientos y casos de uso:** ocho RF se corresponden con ocho UC, con su actor y resultado verificable.
+- **Permisos:** UC-01 a UC-04 corresponden al personal de control escolar; UC-05 a UC-08 al alumno titular. El Administrador escolar supervisa desde M11.
+- **Clases y estados:** el ciclo de `Alumno` emplea los cuatro valores de `EstatusAlumno`. Las transiciones registran movimientos en `BitacoraEstatus`.
+- **Constancias:** el proceso de emisión valida requisitos antes de generar el PDF y registrar `ConstanciaEstudios`; su estado de proceso no se incorpora como atributo inexistente en el diccionario.
+- **Datos derivados:** el Kárdex se consolida a partir de fuentes oficiales; los indicadores no son campos de captura independiente.
+- **Integración:** las referencias externas se consultan, sin duplicar sus catálogos ni modificar estados de cuentas.
+- **Alcance:** los archivos documentan el diseño UML y sus restricciones; no acreditan pruebas de una implementación.
 
 ## Glosario y Abreviaturas
 
@@ -312,6 +443,7 @@ Las entidades de Periodo, Asignaturas, Inscripciones, Calificaciones y Usuarios 
 | CURP | Clave Única de Registro de Población. |
 | PDF | Portable Document Format. |
 | PK / FK / UK | Llave Primaria / Llave Foránea / Restricción de Unicidad. |
+| RN | Regla de Negocio. |
 | RF | Requerimiento Funcional. |
 | RNF | Requerimiento No Funcional. |
 | UC | Caso de Uso. |
